@@ -1,4 +1,4 @@
-"""Brücke zwischen Home Assistant und dem Kumiki-Widget "Bambu Monitor"."""
+"""Brücke zwischen Home Assistant und dem Kumiki-Widget "Bambu A1 Monitor"."""
 import json
 import os
 import re
@@ -23,8 +23,6 @@ WANTED = {
     "tl": ("binary_sensor", ["aufnahme_von_zeitraffern", "timelapse_active", "timelapse"]),
     "light": ("light", ["druckraumbeleuchtung", "chamber_light"]),
     "external": ("sensor", ["externe_spule", "external_spool"]),
-    "pause": ("button", ["pause_printing", "pause", "druck_pausieren", "pausieren"]),
-    "resume": ("button", ["resume_printing", "resume", "druck_fortsetzen", "fortsetzen"]),
 }
 
 
@@ -73,11 +71,10 @@ def status(e):
   eta=end | timestamp_custom('%%H:%%M') if end > 0 else '',
   layer=states(%s) | int(0), layers=states(%s) | int(0),
   task=states(%s), nozzle=states(%s) | float(0), bed=states(%s) | float(0),
-  tl=is_state(%s,'on'), light=is_state(%s,'on'), has_light=has_value(%s),
-  pause=states(%s) != 'unavailable' and %s, slots=slots.l)) | to_json }}
+  tl=is_state(%s,'on'), light=is_state(%s,'on'), has_light=has_value(%s), slots=slots.l)) | to_json }}
 """ % (json.dumps(e["trays"]), q("rest"), q("end"), q("status"), q("prog"), q("rest"),
        q("layer"), q("layers"), q("task"), q("nozzle"), q("bed"), q("tl"),
-       q("light"), q("light"), q("pause"), "true" if "pause" in e and "resume" in e else "false")
+       q("light"), q("light"))
     data = json.loads(template(text))
     a = data["attributes"]
     if not a.pop("has_light"):
@@ -88,19 +85,14 @@ def status(e):
 
 
 def toggle_light(e):
-    if "light" not in e or status(e)["attributes"]["tl"]:
-        return 423
-    call("/services/light/toggle", {"entity_id": e["light"]})
-    return 200
-
-
-def pause_resume(e):
-    state = status(e)["state"]
-    key = {"running": "pause", "pause": "resume"}.get(state)
-    if not key or key not in e:
-        return 409
-    call("/services/button/press", {"entity_id": e[key]})
-    return 200
+    if "light" not in e:
+        return 423, None
+    a = status(e)["attributes"]
+    if a["tl"]:
+        return 423, None
+    target = not a["light"]
+    call("/services/light/turn_%s" % ("on" if target else "off"), {"entity_id": e["light"]})
+    return 200, {"light": target}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -114,15 +106,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         try:
-            if self.path not in ("/status", "/licht", "/pause"):
+            if self.path not in ("/status", "/licht"):
                 return self.reply(404)
             e = discover()
             if "status" not in e:
                 return self.reply(503)
             if self.path == "/status":
                 return self.reply(200, status(e))
-            action = toggle_light if self.path == "/licht" else pause_resume
-            return self.reply(action(e))
+            return self.reply(*toggle_light(e))
         except Exception as error:  # Home Assistant nicht erreichbar o. Ä.
             print("Fehler:", error)
             return self.reply(502)
