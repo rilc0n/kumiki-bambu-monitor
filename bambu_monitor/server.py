@@ -22,6 +22,7 @@ WANTED = {
     "bed": ("sensor", ["druckbetttemperatur", "bed_temperature"]),
     "tl": ("binary_sensor", ["aufnahme_von_zeitraffern", "timelapse_active", "timelapse"]),
     "light": ("light", ["druckraumbeleuchtung", "chamber_light"]),
+    "stage": ("sensor", ["aktueller_arbeitsschritt", "current_stage"]),
     "external": ("sensor", ["externe_spule", "external_spool"]),
 }
 
@@ -52,6 +53,36 @@ def discover():
     return found
 
 
+# Arbeitsschritt der Integration -> kurzer Text (höchstens 13 Zeichen).
+# Die erste passende Zeile gewinnt; "printing" und Unbekanntes bleibt "druckt".
+STEPS = [
+    (("bed_level",), "nivelliert"),
+    (("heating", "preheating", "stabilizing", "waiting_for_heatbed", "preparing_hotend"), "heizt auf"),
+    (("calibrat", "sweeping", "absolute_accuracy", "motor_noise"), "kalibriert"),
+    (("changing_filament",), "Farbwechsel"),
+    (("filament_loading",), "lädt Filament"),
+    (("filament_unloading",), "entlädt"),
+    (("homing",), "Referenzfahrt"),
+    (("cleaning_nozzle",), "reinigt Düse"),
+    (("cooling",), "kühlt ab"),
+    (("check", "inspecting", "identifying", "scanning", "measuring", "detection"), "prüft"),
+]
+
+
+def step_text(stage):
+    for parts, text in STEPS:
+        if any(part in stage for part in parts):
+            return text
+    return None
+
+
+def printer_name(custom, model):
+    """Selbst vergebener Gerätename, sonst das Modell (ohne Seriennummer)."""
+    if custom:
+        return custom.upper()
+    return "BAMBU A1 MINI" if "MINI" in model.upper() else "BAMBU A1"
+
+
 def status(e):
     """Alle Werte mit einer einzigen Template-Abfrage holen."""
     def q(name):
@@ -71,14 +102,21 @@ def status(e):
   eta=end | timestamp_custom('%%H:%%M') if end > 0 else '',
   layer=states(%s) | int(0), layers=states(%s) | int(0),
   task=states(%s), nozzle=states(%s) | float(0), bed=states(%s) | float(0),
-  tl=is_state(%s,'on'), light=is_state(%s,'on'), has_light=has_value(%s), slots=slots.l)) | to_json }}
+  tl=is_state(%s,'on'), light=is_state(%s,'on'), has_light=has_value(%s), slots=slots.l,
+  stage=states(%s), custom=device_attr(%s,'name_by_user') or '',
+  model=device_attr(%s,'model') or '')) | to_json }}
 """ % (json.dumps(e["trays"]), q("rest"), q("end"), q("status"), q("prog"), q("rest"),
        q("layer"), q("layers"), q("task"), q("nozzle"), q("bed"), q("tl"),
-       q("light"), q("light"))
+       q("light"), q("light"),
+       q("stage"), q("status"), q("status"))
     data = json.loads(template(text))
     a = data["attributes"]
     if not a.pop("has_light"):
         del a["light"]
+    a["printer"] = printer_name(a.pop("custom"), a.pop("model"))
+    step = step_text(a.pop("stage"))
+    if step:
+        a["step"] = step
     if not a["eta"]:
         del a["eta"]
     return data
