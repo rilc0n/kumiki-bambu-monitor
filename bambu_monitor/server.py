@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import unicodedata
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -83,6 +84,18 @@ def printer_name(custom, model):
     return "BAMBU A1 MINI" if "MINI" in model.upper() else "BAMBU A1"
 
 
+def clean(text):
+    """Nur Zeichen, die der Kumiki darstellen kann."""
+    out = ""
+    for ch in str(text).replace("\u0131", "i"):
+        if " " <= ch <= "~" or ch in "äöüÄÖÜß°":
+            out += ch
+        else:
+            plain = unicodedata.normalize("NFKD", ch).encode("ascii", "ignore").decode()
+            out += plain or "-"
+    return out
+
+
 def status(e):
     """Alle Werte mit einer einzigen Template-Abfrage holen."""
     def q(name):
@@ -104,16 +117,22 @@ def status(e):
   task=states(%s), nozzle=states(%s) | float(0), bed=states(%s) | float(0),
   tl=is_state(%s,'on'), light=is_state(%s,'on'), has_light=has_value(%s), slots=slots.l,
   stage=states(%s), custom=device_attr(%s,'name_by_user') or '',
-  model=device_attr(%s,'model') or '')) | to_json }}
+  model=device_attr(%s,'model') or '',
+  since=(as_timestamp(now()) - as_timestamp(states[%s].last_changed)) if states[%s] else 0)) | to_json }}
 """ % (json.dumps(e["trays"]), q("rest"), q("end"), q("status"), q("prog"), q("rest"),
        q("layer"), q("layers"), q("task"), q("nozzle"), q("bed"), q("tl"),
        q("light"), q("light"),
-       q("stage"), q("status"), q("status"))
+       q("stage"), q("status"), q("status"),
+       q("status"), q("status"))
     data = json.loads(template(text))
     a = data["attributes"]
     if not a.pop("has_light"):
         del a["light"]
-    a["printer"] = printer_name(a.pop("custom"), a.pop("model"))
+    # Eine Stunde nach Druckende zurück auf "bereit"
+    if a.pop("since") > 3600 and data["state"] == "finish":
+        data["state"] = "idle"
+    a["task"] = clean(a["task"])
+    a["printer"] = clean(printer_name(a.pop("custom"), a.pop("model")))
     step = step_text(a.pop("stage"))
     if step:
         a["step"] = step
