@@ -104,6 +104,18 @@ def clean(text):
 CANCELLED = {"0300_400C", "0500_400E"}
 
 
+def hyphenate(word, width=22):
+    """Zu lange Wörter mit Bindestrich trennen, möglichst zwischen Silben."""
+    parts = []
+    while len(word) > width:
+        cuts = [m.start() for m in re.finditer(r"(?<=[aeiouyäöü])(?=[b-df-hj-np-tv-z][aeiouyäöü])", word)
+                if 6 <= m.start() <= width - 1]
+        cut = cuts[-1] if cuts else width - 1
+        parts.append(word[:cut] + "-")
+        word = word[cut:]
+    return " ".join(parts + [word])
+
+
 def error_info(print_error, hms):
     """Druckfehler zuerst, sonst die erste schwere HMS-Meldung. Hinweise werden ignoriert."""
     found = []
@@ -115,11 +127,12 @@ def error_info(print_error, hms):
     if not found:
         return None
     message, code = found[0]
-    lines = textwrap.wrap(clean(message or "Bitte am Drucker nachsehen."), 22)
+    words = clean(message or "Bitte am Drucker nachsehen.").split()
+    lines = textwrap.wrap(" ".join(hyphenate(w) for w in words), 23, break_on_hyphens=False)
     if len(lines) > 5:
         lines = lines[:5]
-        lines[4] = lines[4][:19].rstrip() + "..."
-    return {"lines": lines, "code": clean(code)}
+        lines[4] = lines[4][:20].rstrip() + "..."
+    return {"lines": lines, "code": clean(code).replace("HMS_", "")}
 
 
 def status(e):
